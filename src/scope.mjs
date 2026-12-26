@@ -19,3 +19,15 @@ export function restrictedMemoryAgent(agent, excludeSubagents = true) {
     return Boolean(id && agent?.ctx?.get?.('im')?.sessions?.of?.(id))
   } catch { return true }
 }
+
+// Translate only completed, public text pairs. Never silently discard tool calls,
+// hidden blocks, permissions or other fields from a richer transcript.
+export function textPair(turn) {
+  if (!turn || typeof turn !== 'object' || Array.isArray(turn) ||
+      Object.keys(turn).length !== 2 ||
+      !['user', 'assistant'].every(key => Object.hasOwn(turn, key) &&
+        typeof turn[key] === 'string' && turn[key].isWellFormed())) {
+    throw new TypeError('Expected { user: string, assistant: string } for each completed turn')
+  }
+  return { user: turn.user, assistant: turn.assistant }
+}

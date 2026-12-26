@@ -9,7 +9,7 @@ export const name = 'diva-work-context'
 export const inject = ['llm', 'sessions', 'sessionPersistence', 'tokenMeter', 'tools', 'systemPrompt']
 const required = ['work_evidence']
 
-export function apply(ctx) {
+export function apply(ctx, options) {
   const subject = subjectFromEnv()
   if (!subject) throw Error('WORK_CONTEXT_SUBJECT_REQUIRED')
   const active = new Map(),
@@ -50,7 +50,7 @@ export function apply(ctx) {
     }
     return subject
   }
-  const window = createWindow(ctx, subjectFor)
+  const window = createWindow(ctx, subjectFor, options?.archiveInstruction)
   const policy = (agent) => [
     agent.model.current(),
     ...[...required, 'memory_browse', 'memory_search', 'read', 'glob', 'grep', 'wiki_search', 'wiki_read', 'memory_discover']

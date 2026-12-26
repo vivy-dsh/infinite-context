@@ -191,7 +191,7 @@ export function buildWorkView(events, boundary, scope, schema = 2) {
   }
 }
 
-export function renderWorkView(view, { limit, measure }) {
+export function renderWorkView(view, { limit, measure, archiveInstruction }) {
   if (!view.ok || !view.safe) return incomplete(view.reason ?? 'unknown-effect')
   if (!Number.isFinite(limit) || limit <= 0 || typeof measure !== 'function') return incomplete('budget')
   const core = {
@@ -205,6 +205,7 @@ export function renderWorkView(view, { limit, measure }) {
     latestRequestSeq: view.open.seq,
     completion: 'unverified',
     user: view.instructions.map(({ ref, text }) => [ref.seq, ref.block, text]),
+    ...(view.archived ? { archivedUsers: view.archived, userLookup: 'work_evidence kind=user' } : {}),
     notStarted: view.effects.filter((e) => e.state === 'not-started'),
     ...(view.schema === 2
       ? {
@@ -244,6 +245,13 @@ export function renderWorkView(view, { limit, measure }) {
     })
     const cost = measure(text)
     if (Number.isFinite(cost) && cost > 0 && cost <= limit) return { ok: true, text, cost }
+  }
+  // Only the authenticated host can classify completed instructions as archival.
+  if (view.schema === 2 && typeof archiveInstruction === 'function') {
+    const instructions = view.instructions.filter(({ text, ref }, i, all) =>
+      i === 0 || i === all.length - 1 || archiveInstruction(text, ref.seq, ref.block) !== true)
+    const archived = view.instructions.length - instructions.length
+    if (archived) return renderWorkView({ ...view, instructions, archived }, { limit, measure })
   }
   return incomplete('protected-overflow')
 }

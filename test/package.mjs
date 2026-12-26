@@ -19,7 +19,7 @@ const [archive] = Object.values(JSON.parse(npm(process.cwd(), 'pack', '--offline
 const files = archive.files.map(item => item.path)
 assert.deepEqual(files.sort(), [
   'LICENSE', 'NOTICE.md', 'README.md', 'example.mjs', 'package.json',
-  'src/index.mjs', 'src/scope.mjs', 'src/subject-window.mjs', 'src/window-common.mjs',
+  'src/disk.mjs', 'src/index.mjs', 'src/scope.mjs', 'src/subject-window.mjs', 'src/window-common.mjs',
   'src/window.mjs', 'src/work-context.mjs', 'src/work-evidence.mjs', 'src/work-view.mjs',
 ].sort())
 console.log(archive.filename, files.length, 'files', archive.integrity)
@@ -37,6 +37,8 @@ copyFileSync(join(installed, 'example.mjs'), join(cwd, 'consumer.mjs'))
 run('consumer.mjs')
 run('--input-type=module', '-e', `
   import assert from 'node:assert/strict'
+  import { openHistory } from 'dsh-work-context/disk'
+  assert.equal(typeof openHistory, 'function')
   import plugin from 'dsh-work-context/dsh'
   import { installSubjectWindow } from 'dsh-work-context/subject-window'
   assert.equal(typeof installSubjectWindow, 'function')

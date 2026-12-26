@@ -1,24 +1,13 @@
-import { isSubjectId } from './scope.mjs'
+import { isSubjectId, textPair } from './scope.mjs'
 import { buildWorkView, renderWorkView } from './work-view.mjs'
-import { lookup } from './work-evidence.mjs'
+import { lookup, indexedLookup } from './work-evidence.mjs'
 
 export { buildWorkView, renderWorkView, lookup }
+export { createLookup } from './work-evidence.mjs'
 export { contextBudget } from './window-common.mjs'
 
 const size = (value) => Buffer.byteLength(JSON.stringify(value))
 const content = (text) => [{ type: 'text', text }]
-
-// Translate only completed, public text pairs. Never silently discard tool calls,
-// hidden blocks, permissions or other fields from a richer transcript.
-function textPair(turn) {
-  if (!turn || typeof turn !== 'object' || Array.isArray(turn) ||
-      Object.keys(turn).length !== 2 ||
-      !['user', 'assistant'].every(key => Object.hasOwn(turn, key) &&
-        typeof turn[key] === 'string' && turn[key].isWellFormed())) {
-    throw new TypeError('Expected { user: string, assistant: string } for each completed turn')
-  }
-  return { user: turn.user, assistant: turn.assistant }
-}
 
 function history(pairs) {
   const events = []
@@ -40,7 +29,7 @@ function history(pairs) {
 
 // The caller owns the original transcript and authenticates its scope. Only
 // JSON.stringify(context) goes into the budget. Keep lookup on the host side.
-export function compactTurns(turns, { subjectId, sessionId, maxBytes } = {}) {
+export function compactTurns(turns, { subjectId, sessionId, maxBytes, archiveInstruction } = {}) {
   if (!isSubjectId(subjectId) || typeof sessionId !== 'string' || !sessionId.trim())
     throw new TypeError('Expected subject_<uuid> and a non-empty sessionId')
   if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw new RangeError('Invalid maxBytes')
@@ -55,12 +44,12 @@ export function compactTurns(turns, { subjectId, sessionId, maxBytes } = {}) {
   if (!pairs.length || overhead >= maxBytes) return { ok: false, reason: 'protected-overflow' }
   const events = history(pairs)
   const view = buildWorkView(events, events.length - 1, { subjectId, sessionId })
-  const rendered = renderWorkView(view, { limit: maxBytes - overhead, measure: Buffer.byteLength })
+  const rendered = renderWorkView(view, { limit: maxBytes - overhead, measure: Buffer.byteLength, archiveInstruction })
   if (!rendered.ok) return { ok: false, reason: rendered.reason }
   const context = { checkpoint: JSON.parse(rendered.text), recent }
   const session = { id: sessionId, snapshotEvents: () => events, eventAt: n => events[n] }
   return {
     ok: true, changed: true, originalBytes, bytes: size(context), context,
-    lookup: args => lookup(session, subjectId, args, name => name === 'work_evidence'),
+    lookup: indexedLookup(session, view, name => name === 'work_evidence'),
   }
 }

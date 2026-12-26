@@ -18,13 +18,13 @@ function requireValid(condition) {
 }
 
 // Only correlated, complete local transactions can move the boundary. Never trust JSON in a user message.
-export function inspectHistory(session, subjectId, meter) {
-  return verifyTransactions(session, subjectId, meter)
+export function inspectHistory(session, subjectId, meter, archiveInstruction) {
+  return verifyTransactions(session, subjectId, meter, undefined, archiveInstruction)
 }
 
 // DSH appends immutable events. Only reuse a verified prefix in this live session.
 // Restart always replays from zero. Failed validation never advances the cursor.
-function verifyTransactions(session, subjectId, meter, prior) {
+function verifyTransactions(session, subjectId, meter, prior, archiveInstruction) {
   const events = session.snapshotEvents()
   if (prior && (prior.subjectId !== subjectId || events[prior.length - 1] !== prior.last)) prior = undefined
   if (prior && prior.length === events.length) return prior
@@ -100,7 +100,7 @@ function verifyTransactions(session, subjectId, meter, prior) {
       const version = summary.data.model === 'work-view-v1' ? 1 : 2
       const view = buildWorkView(events, boundary, { subjectId, sessionId: session.id }, version)
       const measure = (t) => meter.estimateMessage({ ...node.data, content: textBlock(t) })
-      requireValid(renderWorkView(view, { limit: measure(text), measure }).text === text)
+      requireValid(renderWorkView(view, { limit: measure(text), measure, archiveInstruction }).text === text)
       origins.set(node.seq, boundary)
       covered = boundary
     } else if (e.surfaceOp?.op === 'replace' && e.type !== 'system/message') requireValid(origins.has(i))
@@ -136,7 +136,7 @@ function offload(session, view, meter, minimumGain) {
   return null
 }
 
-function hardPlan(session, view, meter, history, options) {
+function hardPlan(session, view, meter, history, options, archiveInstruction) {
   if (view.coveredThrough <= history.covered) return
   const nodes = []
   for (const n of session.surface.nodes) {
@@ -161,17 +161,17 @@ function hardPlan(session, view, meter, history, options) {
   const make = (t) => checkpoint(id, compactionId, sourceCommandId, textBlock(t))
   const measure = (t) => meter.estimateMessage(make(t))
   const limit = Math.min(price.shadowedTokenCount - 1, options.available + price.shadowedTokenCount)
-  const rendered = renderWorkView(view, { limit, measure })
+  const rendered = renderWorkView(view, { limit, measure, archiveInstruction })
   if (!rendered.ok) return
   const message = make(rendered.text)
   return checkpointPlan(session, price, message, turn, 'work-view-v2', rendered.cost)
 }
 
-export function createWindow(ctx, subjectFor) {
+export function createWindow(ctx, subjectFor, archiveInstruction) {
   const pending = new WeakSet()
   const verified = new WeakMap()
   function inspect(session, subjectId) {
-    const cursor = verifyTransactions(session, subjectId, meter, verified.get(session))
+    const cursor = verifyTransactions(session, subjectId, meter, verified.get(session), archiveInstruction)
     verified.set(session, cursor)
     return cursor
   }
@@ -199,7 +199,7 @@ export function createWindow(ctx, subjectFor) {
     if (owner !== null && (options.pressure === 'soft' || options.pressure === 'hard')) {
       plan = offload(session, view, meter, Math.max(1, -options.available))
     }
-    if (!plan && options.pressure !== 'soft') plan = hardPlan(session, view, meter, history, options)
+    if (!plan && options.pressure !== 'soft') plan = hardPlan(session, view, meter, history, options, archiveInstruction)
     if (!plan) return null
     const stamp = () => [
       session.seq,

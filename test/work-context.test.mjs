@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { buildWorkView, renderWorkView, digest } from '../src/work-view.mjs'
-import { lookup } from '../src/work-evidence.mjs'
+import { lookup, evidenceTool } from '../src/work-evidence.mjs'
 
 const subjectId = 'subject_11111111-1111-4111-8111-111111111111'
 const scope = { subjectId, sessionId: 's' }
@@ -238,4 +238,32 @@ test('128 results stay searchable beyond a bounded checkpoint, including when pr
   const session = { id: 's', snapshotEvents: () => events, eventAt: (n) => events[n] }
   const [first] = lookup(session, subjectId, { query: '站点-0-' }, () => true).matches
   assert.equal(lookup(session, subjectId, { id: first.ref.id }, () => true).text, '站点-0-原始读数')
+})
+test('DSH reuses the closed prefix but checks revocation, scope and new turns', async () => {
+  const events = fixture()
+  let builds = 0, permitted = true, owner = subjectId
+  const session = {
+    id: 's', get seq() { return events.length },
+    snapshotEvents() { builds++; return events.slice() },
+    eventAt: i => events[i],
+  }
+  const agent = { session, ctx: { tools: { get: () => permitted } } }
+  const tool = evidenceTool(() => owner)
+  const read = async args => JSON.parse(await tool.execute(args, { agent, signal: new AbortController().signal }))
+  const [{ ref }] = (await read({})).matches
+  const page = await read({ id: ref.id })
+  assert.equal((await read({ id: ref.id, offset: page.next })).next, null)
+  permitted = false
+  await assert.rejects(read({ id: ref.id }), /unavailable/)
+  permitted = true
+  assert.equal(builds, 1)
+  events.push({ seq: events.length, type: 'turn/start', data: { turn: 3 } })
+  await read({})
+  assert.equal(builds, 1)
+  events.push({ seq: events.length, type: 'turn/end', data: { turn: 3 } })
+  await read({})
+  assert.equal(builds, 2)
+  owner = subjectId.replace('1111', '2222')
+  await assert.rejects(read({ id: ref.id }), /unavailable/)
+  assert.equal(builds, 3)
 })
