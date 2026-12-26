@@ -290,6 +290,7 @@ test('v3 preserves both voices, separates testimony from execution and supports 
   const read = async args => JSON.parse(await tool.execute(args, { agent, signal: new AbortController().signal }))
   const [user, reply, revoked] = (await read({ kind: 'conversation' })).matches
   assert.deepEqual([user.role, reply.role, revoked.role], ['user', 'assistant', 'user'])
+  assert.equal((await read({ query: '检索值' })).matches[0].kind, 'result')
   assert.equal((await read({ query: '陪你' })).matches[0].text, utterance)
   assert.equal((await read({ id: revoked.ref.id })).text, revoked.text)
   assert.equal((await read({ id: reply.ref.id })).verified, false)

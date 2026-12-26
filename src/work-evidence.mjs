@@ -47,7 +47,10 @@ export function indexedLookup(session, view, allowed, dialogue = false) {
   }
   return args => {
     const { id, query, offset, kind } = parseQuery(args)
-    const visible = e => (kind === 'conversation' ? e.kind !== 'result' : kind === 'all' ? e.kind !== 'user' : e.kind === kind) &&
+    // Bare DSH queries must still discover authorized tool receipts after restart.
+    const mixed = dialogue && args.kind === undefined && (!!query || id !== undefined)
+    const visible = e => (mixed || (kind === 'conversation' ? e.kind !== 'result' :
+      kind === 'all' ? e.kind !== 'user' : e.kind === kind)) &&
       allowed(e.name ?? 'work_evidence')
     if (id === undefined) {
       const matches = []
@@ -58,7 +61,8 @@ export function indexedLookup(session, view, allowed, dialogue = false) {
         if (matches.length === 8) { next = offset + 8; break }
         matches.push(structuredClone(e))
       }
-      if (kind === 'conversation') for (const item of matches) {
+      if (mixed || kind === 'conversation') for (const item of matches) {
+        if (item.kind === 'result') continue
         const text = original(item)
         item.role = item.kind === 'reply' ? 'assistant' : 'user'
         if (text.length <= 512) item.text = text
@@ -66,7 +70,7 @@ export function indexedLookup(session, view, allowed, dialogue = false) {
       return { matches, next }
     }
     const e = index.get(id)
-    if (!e || !(dialogue && args.kind === undefined && e.kind === 'user' ? allowed('work_evidence') : visible(e))) throw Error('evidence unavailable')
+    if (!e || !visible(e)) throw Error('evidence unavailable')
     return page(e, Buffer.from(original(e)), offset)
   }
 }
@@ -124,8 +128,7 @@ export function evidenceTool(subjectFor) {
     async execute(args, { agent, signal }) {
       if (restrictedMemoryAgent(agent)) throw Error('MEMORY_LOCAL_ONLY')
       signal.throwIfAborted()
-      const input = args?.query && args.kind === undefined && args.id === undefined ? { ...args, kind: 'conversation' } : args
-      return JSON.stringify(reader(agent)(input))
+      return JSON.stringify(reader(agent)(args))
     },
   }
 }

@@ -80,7 +80,7 @@ const checkpoint = await ctx.compaction.compactNow(agent, signal)
 
 工作视图 v3 在预算内按序保留双方原话。assistant 的每项是事件序号、块号和原文。优先展示包含中英文第一人称的短发言，单块上限 1024 个 UTF-16 码元。长文和未入选发言仍可按权限查证。verified=false 表示自述不能证明外部执行成功。既有 v1/v2 检查点沿用旧规则复验。
 
-work_evidence 按关键词查找时默认检索双方对话。显式传 kind=conversation 同样适用于 SDK 和原生日志，短命中带 role 和原文。原生日志只额外索引首批、近期及近期第一人称短发言的位置，旧索引首次打开会重建。原生检查点 assistant 行为轮次、事件序号及原文。紧预算、长对话或隐含主语都可能导致遗漏，不能保证承诺永远进入当前窗口。
+work_evidence 按关键词查找时默认检索双方对话和有权读取的工具结果。显式传 kind=conversation 同样适用于 SDK 和原生日志，短命中带 role 和原文。原生日志只额外索引首批、近期及近期第一人称短发言的位置，旧索引首次打开会重建。原生检查点 assistant 行为轮次、事件序号及原文。紧预算、长对话或隐含主语都可能导致遗漏，不能保证承诺永远进入当前窗口。
 
 低层事件接口包括 `buildWorkView(events, boundary, scope)`、`renderWorkView(view, { limit, measure })`、`lookup(session, subjectId, args, allowed)` 与 `contextBudget(info, config, measured)`。只传入已认证、连续且未篡改的宿主事件。调用者负责校验原件访问权限。普通文本应用可直接使用 `compactTurns`。
 
