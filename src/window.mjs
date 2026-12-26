@@ -70,7 +70,7 @@ function verifyTransactions(session, subjectId, meter, prior, archiveInstruction
       requireValid(
         summary?.type === 'compaction/summary' &&
           summary.data.provider === 'diva-local' &&
-          ['work-view-v1', 'work-view-v2'].includes(summary.data.model) &&
+          ['work-view-v1', 'work-view-v2', 'work-view-v3'].includes(summary.data.model) &&
           summary.data.sourceCommandId === e.data.sourceCommandId &&
           node?.data.source?.sourceCommandId === e.data.sourceCommandId &&
           summary.data.compactionId === id &&
@@ -97,7 +97,7 @@ function verifyTransactions(session, subjectId, meter, prior, archiveInstruction
           node.surfaceOp.startSeq === prefix[0] &&
           node.surfaceOp.endSeq === prefix.at(-1),
       )
-      const version = summary.data.model === 'work-view-v1' ? 1 : 2
+      const version = Number(summary.data.model.at(-1))
       const view = buildWorkView(events, boundary, { subjectId, sessionId: session.id }, version)
       const measure = (t) => meter.estimateMessage({ ...node.data, content: textBlock(t) })
       requireValid(renderWorkView(view, { limit: measure(text), measure, archiveInstruction }).text === text)
@@ -164,7 +164,7 @@ function hardPlan(session, view, meter, history, options, archiveInstruction) {
   const rendered = renderWorkView(view, { limit, measure, archiveInstruction })
   if (!rendered.ok) return
   const message = make(rendered.text)
-  return checkpointPlan(session, price, message, turn, 'work-view-v2', rendered.cost)
+  return checkpointPlan(session, price, message, turn, 'work-view-v3', rendered.cost)
 }
 
 export function createWindow(ctx, subjectFor, archiveInstruction) {

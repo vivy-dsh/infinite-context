@@ -267,3 +267,32 @@ test('DSH reuses the closed prefix but checks revocation, scope and new turns', 
   await assert.rejects(read({ id: ref.id }), /unavailable/)
   assert.equal(builds, 3)
 })
+
+test('v3 preserves both voices, separates testimony from execution and supports v2 replay', async () => {
+  const events = fixture()
+  const utterance = '我答应明天陪你散步。'
+  events.splice(5, 0, { type: 'assistant/message', surfaceOp: 'append', data: {
+    turn: 1, step: 2, message: { id: 'a2', role: 'assistant', source: { kind: 'model' }, content: content(utterance) },
+  } })
+  events.forEach((e, i) => { e.seq = i })
+  const checkpoint = JSON.parse(render(build(events)).text)
+  assert.equal(checkpoint.schema, 3)
+  assert.deepEqual(checkpoint.assistant, [[5, 0, utterance]])
+  assert.equal(checkpoint.completion, 'unverified')
+  assert.match(checkpoint.user.at(-1)[2], /撤回/)
+  const v2 = JSON.parse(render(buildWorkView(events, events.length - 1, scope, 2)).text)
+  assert.equal(v2.schema, 2)
+  assert.equal(v2.assistant, undefined)
+  assert.match(v2.notice, /助手陈述待核实/)
+  const session = { id: 's', snapshotEvents: () => events, eventAt: n => events[n] }
+  const tool = evidenceTool(() => subjectId)
+  const agent = { session, ctx: { tools: { get: () => true } } }
+  const read = async args => JSON.parse(await tool.execute(args, { agent, signal: new AbortController().signal }))
+  const [user, reply, revoked] = (await read({ kind: 'conversation' })).matches
+  assert.deepEqual([user.role, reply.role, revoked.role], ['user', 'assistant', 'user'])
+  assert.equal((await read({ query: '陪你' })).matches[0].text, utterance)
+  assert.equal((await read({ id: revoked.ref.id })).text, revoked.text)
+  assert.equal((await read({ id: reply.ref.id })).verified, false)
+  events[5].data.interrupted = true
+  assert.doesNotMatch(render(build(events)).text, /陪你/)
+})

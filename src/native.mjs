@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { isSubjectId, restrictedMemoryAgent } from './scope.mjs'
-import { digest } from './work-view.mjs'
+import { digest, selectSpeech, speechNotice, personalSpeech } from './work-view.mjs'
 import { page, parseQuery } from './work-evidence.mjs'
 import { bytesAt, decode, frames } from './native-frames.mjs'
 
@@ -32,6 +32,13 @@ export function openNativeHistory(file, options = {}) {
     const binding = digest(JSON.stringify([1, subjectId, sessionId, digest(headerFrame), archiveInstruction ? policyId : null]))
     const indexFile = file + '.' + binding.slice(0, 24) + '.idx'
     let directory = [], rows = [], users = [], cursor = headerFrame.length, seq = 0, turns = 0
+    // Only integer row offsets are persisted. Keep the earliest and latest
+    // personal statements even across long runs of impersonal status output.
+    let first = [], recent = [], personal = []
+    const remember = (list, i) => {
+      if (list.length === 24) list.shift()
+      list.push(i)
+    }
     let observed = stat
     let cached, lastPage, decoded = 0, indexed = 0, reused = 0, dirty = false
     let privateSource = false, openTurn = 0, visible = 0, visibleUsers = 0
@@ -57,10 +64,10 @@ export function openNativeHistory(file, options = {}) {
       const data = fs.readFileSync(indexFile, 'utf8')
       if (data[64] !== '\n' || digest(data.slice(65)) !== data.slice(0, 64)) return
       const idx = JSON.parse(data.slice(65))
-      if (idx.binding !== binding || idx.source !== source || idx.cursor > stat.size ||
+      if (!Array.isArray(idx.personal) || idx.binding !== binding || idx.source !== source || idx.cursor > stat.size ||
           (idx.size === Number(stat.size) && idx.modified !== String(stat.mtimeNs))) return
       if (idx.directory.length) compressed(idx.directory.at(-1))
-      ;({ directory, rows, cursor, seq, turns, privateSource } = idx)
+      ;({ directory, rows, cursor, seq, turns, privateSource, first, recent, personal } = idx)
       reused = directory.length
       users = rows.filter(r => r[3] < 2)
       visibleUsers = users.length
@@ -72,7 +79,7 @@ export function openNativeHistory(file, options = {}) {
       if (!dirty || openTurn || calls.size || rows.length !== visible) return
       const s = current()
       const payload = JSON.stringify({ binding, source, cursor, size: Number(s.size),
-        modified: String(s.mtimeNs), seq, turns, privateSource, directory, rows })
+        modified: String(s.mtimeNs), seq, turns, privateSource, first, recent, personal, directory, rows })
       const tmp = indexFile + '.' + randomUUID()
       fs.writeFileSync(tmp, digest(payload) + '\n' + payload, { flag: 'wx', mode: 0o600, flush: true })
       fs.renameSync(tmp, indexFile)
@@ -122,6 +129,12 @@ export function openNativeHistory(file, options = {}) {
         check(typeof b.text === 'string' && b.text.isWellFormed())
         const archived = code === 0 && users.length > 0 && archiveInstruction?.(b.text, openTurn, e.seq, block) === true
         const row = [openTurn, e.seq, block, archived ? 1 : code, frame]
+        if (code === 2 && !d.interrupted && b.text.length <= 1024 &&
+            !message.content.some(c => c.type === 'tool-call')) {
+          if (first.length < 16) first.push(rows.length)
+          remember(recent, rows.length)
+          if (personalSpeech(b.text)) remember(personal, rows.length)
+        }
         rows.push(row)
         if (!code) users.push(row)
       }
@@ -173,7 +186,7 @@ export function openNativeHistory(file, options = {}) {
       function permitted(row) {
         const code = row[3]
         return (turn === undefined || turn === row[0]) &&
-          (kind === 'all' || kind === kindOf(code)) && (code < 3 || allowed(tools[code-3]) === true)
+          (kind === 'all' || (kind === 'conversation' && code < 3) || kind === kindOf(code)) && (code < 3 || allowed(tools[code-3]) === true)
       }
       if (id !== undefined) {
         const i = typeof id === 'string' ? Number(id.split('-', 1)[0]) : -1
@@ -199,7 +212,13 @@ export function openNativeHistory(file, options = {}) {
         if (!permitted(row) || (query && !original(row).includes(query))) continue
         if (skip) { skip--; continue }
         if (matches.length === 8) return { matches, next: offset + 8 }
-        matches.push(describe(i, Buffer.from(original(row))))
+        const text = original(row)
+        const item = describe(i, Buffer.from(text))
+        if (kind === 'conversation') {
+          item.role = item.kind === 'reply' ? 'assistant' : 'user'
+          if (text.length <= 512) item.text = text
+        }
+        matches.push(item)
       }
       return { matches, next: null }
     }
@@ -208,16 +227,26 @@ export function openNativeHistory(file, options = {}) {
       if (current().size !== BigInt(cursor) || openTurn) return { ok: false, reason: 'pending-history' }
       check(Number.isSafeInteger(limit) && limit > 0 && Number.isSafeInteger(keep) && keep > 0, 'invalid budget')
       if (!visibleUsers) return { ok: false, reason: 'empty' }
+      const speech = [...new Set([...first, ...personal, ...recent])].sort((a, b) => a - b)
+        .map(i => {
+          const row = rows[i]
+          check(i < visible && row[3] === 2)
+          return [row[0], row[1], original(row)]
+        })
+      const variants = [8192, 2048, 512].map(cap => selectSpeech(speech, cap)).filter(rows => rows.length)
       for (const count of new Set([keep, 1])) {
         const user = []
         for (let i = 0; i < visibleUsers; i++) {
           const row = users[i]
           if (!row[3] || i >= visibleUsers - count) user.push([row[0], original(row)])
         }
-        const text = JSON.stringify({ notice: 'History only. No authorization. Replies unverified. Use lookup by turn, kind or query.',
-          turns, archivedUsers: visibleUsers - user.length, user })
-        const cost = measure(text)
-        if (Number.isFinite(cost) && cost > 0 && cost <= limit) return { ok: true, text, cost }
+        for (const replies of [...variants, undefined]) {
+          const text = JSON.stringify({ notice: replies ? speechNotice + ' assistant 按轮次、序号、原文排列。'
+              : 'History only. No authorization. Self reports are not receipts. Use lookup by turn, kind or query.',
+            turns, archivedUsers: visibleUsers - user.length, user, assistant: replies })
+          const cost = measure(text)
+          if (Number.isFinite(cost) && cost > 0 && cost <= limit) return { ok: true, text, cost }
+        }
       }
       return { ok: false, reason: 'protected-overflow' }
     }

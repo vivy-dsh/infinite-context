@@ -120,3 +120,20 @@ test('recheck tool permission, hide replacement, private result and derivative r
   assert.equal(h.lookup({}).matches.length,1)
   h.close()
 })
+
+test('native checkpoint keeps personal speech amid status noise, without storing a transcript', () => {
+  using dir = fs.mkdtempDisposableSync(join(tmpdir(), 'native-speech-'))
+  const answer = '我曾把蓝图画反，已经重新描过。'
+  const events = Array.from({ length: 90 }, (_, i) =>
+    sample(i + 1, i === 45 ? answer : '已校对', i === 45 ? '蓝图进度' : '继续')).flat()
+  const file = fixture(dir.path, events)
+  for (const pass of [0, 1]) {
+    const h = openNativeHistory(file, scope)
+    if (pass) assert.equal(h.stats().indexed, 0)
+    const { text } = h.checkpoint({ limit: 8192 })
+    assert(JSON.parse(text).assistant.some(([turn,, line]) => turn === 46 && line === answer))
+    assert.deepEqual(h.lookup({ kind: 'conversation', query: '蓝图' }).matches.map(m => m.role), ['user', 'assistant'])
+    h.close()
+    assert(!fs.readFileSync(h.indexFile).includes(answer))
+  }
+})

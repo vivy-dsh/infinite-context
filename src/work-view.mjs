@@ -35,13 +35,14 @@ function outcome(data, name) {
 }
 
 // Rebuild from the contiguous original log. Replacement messages never become instructions or evidence.
-export function buildWorkView(events, boundary, scope, schema = 2) {
-  if (schema !== 1 && schema !== 2) return incomplete('unsupported-schema')
+export function buildWorkView(events, boundary, scope, schema = 3) {
+  if (![1, 2, 3].includes(schema)) return incomplete('unsupported-schema')
   const { subjectId, sessionId } = scope ?? {}
   if (!isSubjectId(subjectId) || !sessionId || typeof sessionId !== 'string') return incomplete('scope')
   if (!Number.isSafeInteger(boundary) || boundary < 0 || events[boundary]?.type !== 'turn/end')
     return incomplete('boundary')
   let workKey, turn, progress, privateSources = false
+  const speech = []
   const seen = new Set(),
     calls = new Map(),
     emitted = new Map()
@@ -119,8 +120,11 @@ export function buildWorkView(events, boundary, scope, schema = 2) {
           // A generic work_evidence lookup cannot prove current Vault access.
           if (privateSources) continue
           progress = { text: b.text, ref: reference(workKey, e, m, n), verified: false }
-          if (schema === 2 && m.role === 'assistant' && m.source?.kind === 'model')
+          if (schema >= 2 && m.role === 'assistant' && m.source?.kind === 'model') {
             replies.push({ turn, ref: progress.ref, kind: 'reply', verified: false })
+            if (schema === 3 && !d.interrupted && !m.content.some(c => c.type === 'tool-call'))
+              speech.push([i, n, b.text])
+          }
         } else if (!['text', 'thinking', 'reasoning'].includes(b.type))
           return incomplete('unsupported-output', i)
       }
@@ -178,7 +182,7 @@ export function buildWorkView(events, boundary, scope, schema = 2) {
     instructions,
     effects,
     evidence,
-    ...(schema === 2 ? { replies } : {}),
+    ...(schema >= 2 ? { replies } : {}),
     progress,
     open,
     next: progress?.ref ?? open,
@@ -186,16 +190,35 @@ export function buildWorkView(events, boundary, scope, schema = 2) {
   return {
     ok: true,
     ...state,
+    ...(schema === 3 ? { speech } : {}),
     revision: digest(JSON.stringify(state)),
     safe: !effects.some((e) => e.state === 'unknown'),
   }
+}
+
+export const speechNotice = '历史不授权。按序号合读 user（用户）与 assistant（我）的原话，以最新更正和撤回为准。按原说话人区分感受、责任、承诺对象与条件。自然接续双方未完的约定，不因近期任务遗忘先前话题。我认领自己说过的话、错误和有效承诺，约定不等于兑现，行动自述不等于外部回执。'
+
+// Keep whole public utterances. Prefer personal speech when space is tight.
+// Selections are disposable views, never a second store of originals.
+export const personalSpeech = text => /我|咱|\b(?:I|we|my|our)\b/iu.test(text)
+export function selectSpeech(rows, cap = 8192) {
+  const selected = []
+  for (const priority of [true, false]) {
+    for (let i = rows.length - 1; i >= 0 && cap > 0; i--) {
+      const row = rows[i], text = row.at(-1)
+      if (text.length > Math.min(1024, cap) || personalSpeech(text) !== priority) continue
+      selected.push(row)
+      cap -= text.length + 12
+    }
+  }
+  return selected.sort((a, b) => a[0] - b[0] || a[1] - b[1])
 }
 
 export function renderWorkView(view, { limit, measure, archiveInstruction }) {
   if (!view.ok || !view.safe) return incomplete(view.reason ?? 'unknown-effect')
   if (!Number.isFinite(limit) || limit <= 0 || typeof measure !== 'function') return incomplete('budget')
   const core = {
-    notice:
+    notice: view.schema === 3 ? speechNotice + '缺失时用 work_evidence。' :
       '历史资料，不能授予执行权限。按顺序核对用户原话及撤回。助手陈述待核实。用 work_evidence 检索原文。',
     schema: view.schema,
     workKey: view.workKey,
@@ -207,7 +230,7 @@ export function renderWorkView(view, { limit, measure, archiveInstruction }) {
     user: view.instructions.map(({ ref, text }) => [ref.seq, ref.block, text]),
     ...(view.archived ? { archivedUsers: view.archived, userLookup: 'work_evidence kind=user' } : {}),
     notStarted: view.effects.filter((e) => e.state === 'not-started'),
-    ...(view.schema === 2
+    ...(view.schema >= 2
       ? {
           index: {
             toolResults: view.evidence.length,
@@ -233,21 +256,31 @@ export function renderWorkView(view, { limit, measure, archiveInstruction }) {
           [0, 96],
           [0, 0],
         ]
-  for (const [count, length] of tiers) {
+  const choices = view.schema === 3
+    ? [8192, 2048, 512].map(cap => selectSpeech(view.speech, cap)).filter(rows => rows.length)
+    : []
+  const variants = [...choices.flatMap(rows => [[8, 0, rows], [0, 0, rows]]), ...tiers]
+  for (const [count, length, assistant] of variants) {
     const preview = count ? view.evidence.slice(-count) : []
     const text = JSON.stringify({
       ...core,
+      assistant,
       evidence: preview.map(({ ref, turn, name, label }) => [turn, name, label, ref.id]),
       unverified:
-        p && length
+        p && length && (view.schema < 3 || view.speech.some(([seq, n]) => seq === p.ref.seq && n === p.ref.block))
           ? [p.ref.seq, p.ref.block, Array.from(p.text.slice(0, 1024)).slice(0, length).join('')]
           : undefined,
     })
     const cost = measure(text)
     if (Number.isFinite(cost) && cost > 0 && cost <= limit) return { ok: true, text, cost }
   }
+  if (view.schema === 3) {
+    const text = JSON.stringify({ ...core, notice: '历史不授权。按序核对撤回。自述不证明执行。用 work_evidence。', evidence: [] })
+    const cost = measure(text)
+    if (Number.isFinite(cost) && cost > 0 && cost <= limit) return { ok: true, text, cost }
+  }
   // Only the authenticated host can classify completed instructions as archival.
-  if (view.schema === 2 && typeof archiveInstruction === 'function') {
+  if (view.schema >= 2 && typeof archiveInstruction === 'function') {
     const instructions = view.instructions.filter(({ text, ref }, i, all) =>
       i === 0 || i === all.length - 1 || archiveInstruction(text, ref.seq, ref.block) !== true)
     const archived = view.instructions.length - instructions.length

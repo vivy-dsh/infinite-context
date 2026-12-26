@@ -75,8 +75,12 @@ const checkpoint = await ctx.compaction.compactNow(agent, signal)
 
 1. 使用能刷新并读回原始事件的持久化服务。让本插件独占 `compaction`，关闭相同范围内的基础压缩器和工具结果裁剪器。共享时间线模式也应单独运行。
 2. 为模型放行 `work_evidence` 和实际使用的只读工具。软压力时先用引用替换大段只读结果，硬压力时若仍不足则尝试折叠已闭合的前缀。最近一轮保留。手动调用无安全收益时返回 `null`。
-3. 通过 `work_evidence({ kind: 'result', query: 'KT-31' })` 查工具结果，或用 `kind: 'reply'` 查未核实的旧答复。分页规则同上。结果仅在对应工具仍获准使用时可读。不能用通用回读接口绕过需要在线鉴权的资料来源。
+3. 通过 `work_evidence({ kind: 'result', query: 'KT-31' })` 查工具结果，或用 `kind: 'reply'` 查自己的旧答复。分页规则同上。结果仅在对应工具仍获准使用时可读。不能用通用回读接口绕过需要在线鉴权的资料来源。
 4. 发生任何替换后，当前会话只允许指定的读取工具。未知写操作结果会阻止交接。提交状态不确定时应停止该会话并核对日志。保留原始日志和兼容版本以供恢复。旧会话、子代理、外部转发和多租户共享会话不在适用范围内。
+
+工作视图 v3 在预算内按序保留双方原话。assistant 的每项是事件序号、块号和原文。优先展示包含中英文第一人称的短发言，单块上限 1024 个 UTF-16 码元。长文和未入选发言仍可按权限查证。verified=false 表示自述不能证明外部执行成功。既有 v1/v2 检查点沿用旧规则复验。
+
+work_evidence 按关键词查找时默认检索双方对话。显式传 kind=conversation 同样适用于 SDK 和原生日志，短命中带 role 和原文。原生日志只额外索引首批、近期及近期第一人称短发言的位置，旧索引首次打开会重建。原生检查点 assistant 行为轮次、事件序号及原文。紧预算、长对话或隐含主语都可能导致遗漏，不能保证承诺永远进入当前窗口。
 
 低层事件接口包括 `buildWorkView(events, boundary, scope)`、`renderWorkView(view, { limit, measure })`、`lookup(session, subjectId, args, allowed)` 与 `contextBudget(info, config, measured)`。只传入已认证、连续且未篡改的宿主事件。调用者负责校验原件访问权限。普通文本应用可直接使用 `compactTurns`。
 
@@ -109,7 +113,7 @@ try {
 
 - 日志路径和主体来自可信宿主。宿主负责身份认证、隔离和保护整个目录。只允许可信进程写日志和索引。校验用于检测损坏，不提供签名或访问控制。日志轮换、截断或替换后关闭并重开。一个索引使用一个写入者。
 - 打开时验证头部和已缓存前缀的末帧。refresh 只解码新增完整帧，未完成轮次不展示。save 或 close 在轮次闭合后原子保存完整索引快照。损坏索引可重建，损坏正文由宿主修复。读取同步执行，大型扫描建议交给工作线程。
-- 按 turn 定位轮次，按 id 取最多 4,096 个 UTF-8 字节。文本 query 是线性扫描。默认列出可见用户原话、未核实的模型答复与获准工具结果，每页至多 8 条。kind 可选 user、reply、result、all。仅支持 read、grep、glob 的相关成功结果，逐页检查 allowed。隐藏推理、替换消息及敏感来源之后的答复不会返回。
+- 按 turn 定位轮次，按 id 取最多 4,096 个 UTF-8 字节。文本 query 是线性扫描。默认列出可见用户原话、未核实的模型答复与获准工具结果，每页至多 8 条。kind 可选 user、reply、result、all、conversation。仅支持 read、grep、glob 的相关成功结果，逐页检查 allowed。隐藏推理、替换消息及敏感来源之后的答复不会返回。
 - checkpoint({limit, measure, keep}) 按剩余历史预算生成用户指令检查点。默认用字节数，保护所有原话。若宿主能验证哪些任务已完成，可在打开时提供同步 archiveInstruction(text, turn, seq, block) 和非空 policyId。仅显式返回 true 的块可归档，保留首块及最近 keep 个块（默认 8，必要时缩至 1）。改变分类规则必须更换 policyId。遇到未刷新数据、残帧或未闭合轮次会返回 pending-history，受保护内容超限返回 protected-overflow。调用方仍需保留当前工作消息、其他权限约束和模型输出空间。
 - 支持带校验和、按事件批次分帧的 session.v4.jsonl.zstd，单帧压缩和解压均限 64 MiB。此接口独立于 DSH 活动会话内的工作视图，引用编号不互换。启用读取器不会自动缩减 DSH 宿主自身的会话内存。
 
