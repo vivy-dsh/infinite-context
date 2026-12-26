@@ -7,6 +7,7 @@
   "main": "./src/index.mjs",
   "exports": {
     ".": "./src/index.mjs",
+    "./native": "./src/native.mjs",
     "./disk": "./src/disk.mjs",
     "./dsh": "./src/work-context.mjs",
     "./subject-window": "./src/subject-window.mjs"

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync } from 'node:fs'
+import { globSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import {
@@ -12,6 +12,7 @@ import * as Persistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { interruptedTurnClosers } from '@deepseek-ai/dsh-session'
 import { buildWorkView } from 'dsh-work-context'
 import Meter from '@deepseek-ai/dsh-token-meter'
+import { openNativeHistory } from 'dsh-work-context/native'
 import work from 'dsh-work-context/dsh'
 
 // Fault injection and replay checks also exercise the installed internal modules.
@@ -52,7 +53,7 @@ class Adapter extends LlmAdapter {
 try {
   await mountAgentLoopTestDependencies(ctx, { systemPrompt: { includeHarnessIdentity: false } })
   await ctx.plugin(Meter)
-  await ctx.plugin(Persistence, { root, compression: 'none' })
+  await ctx.plugin(Persistence, { root, compression: 'zstd' })
   const adapter = new Adapter()
   ctx.llm.registerAdapter(['mock'], adapter)
   let writes = 0
@@ -304,6 +305,24 @@ try {
     } while (offset !== null)
     assert.equal(body, original)
     console.log('replayed evidence bytes', Buffer.byteLength(body))
+    assert(await ctx.sessions.flush(session))
+    const [file] = globSync('**/w/session.v4.jsonl.zstd', { cwd: root })
+    assert(file)
+    const history = openNativeHistory(join(root, file), {
+      subjectId: subject, sessionId: 'w', allowed: name => name === 'read',
+    })
+    try {
+      const result = history.lookup({ kind: 'result', query: '唯一值' })
+      assert.equal(result.matches.length, 1)
+      let nativeText = '', offset = 0
+      do {
+        const p = history.lookup({ id: result.matches[0].ref.id, offset })
+        nativeText += p.text
+        offset = p.next
+      } while (offset !== null)
+      assert.equal(nativeText, original)
+      console.log('native indexed replay bytes', Buffer.byteLength(nativeText))
+    } finally { history.close() }
   }
 } finally {
   await ctx.fiber.dispose()

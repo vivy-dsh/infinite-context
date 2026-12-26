@@ -1,10 +1,11 @@
 # dsh-work-context
 
-DIVA 的进阶上下文压缩组件。它保留用户原话和最近一轮，把较早的内容转换为带来源的检查点，允许按关键词和编号回查。压缩过程在本地完成，无需模型或 API 密钥。默认使用内存，大规模历史可选本地 SQLite。
+DIVA 的进阶上下文压缩组件。它保留用户原话和最近一轮，把较早的内容转换为带来源的检查点，允许按关键词和编号回查。压缩过程在本地完成，无需模型或 API 密钥。已有 DSH 会话直接用原生压缩日志作为原文来源，无需数据库。
 
 | 入口 | 输入和用途 | 运行要求 |
 | --- | --- | --- |
 | `dsh-work-context` | 已完成的纯文本问答，按 UTF-8 字节控制上下文大小 | Node.js，无第三方依赖 |
+| `dsh-work-context/native` | 只读原生 DSH v4 会话日志，按帧建立增量索引 | Node.js 内置 Zstandard |
 | `dsh-work-context/disk` | 分批写入公开文本历史、按页读取 | Node.js 内置 SQLite |
 | `dsh-work-context/dsh` | 按模型窗口和 token 预算卸载工具结果、换窗、从会话日志回读 | DeepSeek Harness 的本地私有主会话 |
 | `dsh-work-context/subject-window` | 校验共享时间线，记录各会话已覆盖的范围 | 由宿主提供可信的分身时间线 |
@@ -83,7 +84,36 @@ const checkpoint = await ctx.compaction.compactNow(agent, signal)
 
 `installSubjectWindow(ctx, avatars)` 从 `dsh-work-context/subject-window` 导出。宿主提供 `snapshot`、`sequence`、`hasRevision`、`projection`、`current` 和主控回复别名查询。插件安装 `avatars.window`，供宿主查询覆盖边界和检查预算。宿主负责维护可信原件、投影和当前版本。源码内的 `test/subject-window.test.mjs` 给出了最小契约示例。
 
-## 超长历史与按需读取
+## DSH 原生日志按需回读
+
+`dsh-work-context/native` 用 Node.js 内置 Zstandard 直接读取 DSH v4 分帧压缩的 JSONL 文件。只读原文件，旁边的 .idx 保存帧范围、校验值、事件及文本块位置、类型与保留标志。移走索引可用原日志重建。不导入 SQLite，无需复制原文。只对已验证归属、本机私有、非派生的追加式会话使用此接口。
+
+```js
+import { openNativeHistory } from 'dsh-work-context/native'
+
+const history = openNativeHistory(logPath, {
+  subjectId, sessionId,
+  allowed: name => permittedTools.has(name),
+})
+try {
+  history.refresh()  // 宿主刷盘后调用
+  const { matches } = history.lookup({ turn: 3, kind: 'reply' })
+  if (matches.length) {
+    const page = history.lookup({ id: matches[0].ref.id })
+    // 继续传入同一 id 和 offset: page.next，直到 next 为 null
+  }
+} finally {
+  history.close()
+}
+```
+
+- 日志路径和主体来自可信宿主。宿主负责身份认证、隔离和保护整个目录。只允许可信进程写日志和索引。校验用于检测损坏，不提供签名或访问控制。日志轮换、截断或替换后关闭并重开。一个索引使用一个写入者。
+- 打开时验证头部和已缓存前缀的末帧。refresh 只解码新增完整帧，未完成轮次不展示。save 或 close 在轮次闭合后原子保存完整索引快照。损坏索引可重建，损坏正文由宿主修复。读取同步执行，大型扫描建议交给工作线程。
+- 按 turn 定位轮次，按 id 取最多 4,096 个 UTF-8 字节。文本 query 是线性扫描。默认列出可见用户原话、未核实的模型答复与获准工具结果，每页至多 8 条。kind 可选 user、reply、result、all。仅支持 read、grep、glob 的相关成功结果，逐页检查 allowed。隐藏推理、替换消息及敏感来源之后的答复不会返回。
+- checkpoint({limit, measure, keep}) 按剩余历史预算生成用户指令检查点。默认用字节数，保护所有原话。若宿主能验证哪些任务已完成，可在打开时提供同步 archiveInstruction(text, turn, seq, block) 和非空 policyId。仅显式返回 true 的块可归档，保留首块及最近 keep 个块（默认 8，必要时缩至 1）。改变分类规则必须更换 policyId。遇到未刷新数据、残帧或未闭合轮次会返回 pending-history，受保护内容超限返回 protected-overflow。调用方仍需保留当前工作消息、其他权限约束和模型输出空间。
+- 支持带校验和、按事件批次分帧的 session.v4.jsonl.zstd，单帧压缩和解压均限 64 MiB。此接口独立于 DSH 活动会话内的工作视图，引用编号不互换。启用读取器不会自动缩减 DSH 宿主自身的会话内存。
+
+## 可选 SQLite 文本存储
 
 对大量已闭合的公开文本问答，用 `dsh-work-context/disk` 增量追加。应用保留最近对话，按剩余预算获取历史检查点。每个主体、每个会话使用单独的私有 SQLite 文件，原件以明文保存。宿主负责认证、文件权限和备份。该入口不会迁移 DSH 日志，也不适用于带私有工具或多租户授权的会话。
 
@@ -115,7 +145,7 @@ try {
 ## 复验
 
 - `npm test` 用合成数据验证预算、撤回、权限、事件回放、分页和共享时间线契约。
-- `npm run test:audit` 核对实际打包清单，在临时目录离线安装并从应用端导入四个入口。
+- `npm run test:audit` 核对实际打包清单，在临时目录离线安装并从应用端导入五个入口。
 - `npm run test:dsh` 依据独立的 `integration/package-lock.json` 安装测试宿主，首次需要访问 npm。用实际打包文件运行 AgentLoop、TokenMeter 和 JSONL 持久化，覆盖两次手动换窗、连续 32 轮、错误重试和跨进程回读。模型由脚本驱动，免密运行，未评估真实模型选择工具的能力。
 
 许可和来源见 [LICENSE](LICENSE) 与 [NOTICE.md](NOTICE.md)。

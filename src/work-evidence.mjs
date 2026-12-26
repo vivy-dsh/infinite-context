@@ -59,7 +59,7 @@ export function indexedLookup(session, view, allowed) {
   }
 }
 
-function page(e, bytes, offset) {
+export function page(e, bytes, offset) {
   const continuation = (i) => (bytes[i] & 192) === 128
   if (offset > bytes.length || continuation(offset)) throw Error('invalid offset')
   let end = Math.min(bytes.length, offset + 4096)
