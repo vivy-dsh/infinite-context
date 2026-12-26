@@ -1,0 +1,10 @@
+node_modules/
+*.tgz
+*.log
+*.jsonl
+*.db*
+.env*
+.artifacts/
+coverage/
+private-data/
+dist/

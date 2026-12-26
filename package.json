@@ -1,0 +1,29 @@
+{
+  "name": "dsh-work-context",
+  "version": "0.1.0",
+  "description": "Local, evidence-backed context compaction for text conversations and DeepSeek Harness",
+  "license": "MIT",
+  "type": "module",
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./dsh": "./src/work-context.mjs",
+    "./subject-window": "./src/subject-window.mjs"
+  },
+  "files": [
+    "src",
+    "example.mjs",
+    "LICENSE",
+    "NOTICE.md",
+    "README.md"
+  ],
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "test:audit": "node test/package.mjs",
+    "test:dsh": "node test/package.mjs --dsh",
+    "example": "node example.mjs"
+  }
+}
