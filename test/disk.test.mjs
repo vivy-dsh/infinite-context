@@ -71,3 +71,20 @@ test('default disk retention refuses excess instead of silently archiving',()=>{
     assert.equal(db.lookup({kind:'user'}).next,8)
   } finally { db.close() }
 })
+
+test('reopening an initialized archive needs no write lock while another reader is active', async () => {
+  const { DatabaseSync } = await import('node:sqlite')
+  using dir = mkdtempDisposableSync(join(tmpdir(), 'reader-'))
+  const file = join(dir.path, 'history.db')
+  const setup = openHistory(file, scope)
+  setup.append([pair('first')])
+  setup.close()
+  const reader = new DatabaseSync(file, { readOnly: true })
+  try {
+    reader.exec('BEGIN; SELECT seq FROM docs')
+    const second = openHistory(file, scope)
+    try {
+      assert.equal(second.lookup({}).matches.length, 1)
+    } finally { second.close() }
+  } finally { reader.close() }
+})

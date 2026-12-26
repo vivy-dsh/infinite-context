@@ -23,7 +23,9 @@ export function openHistory(file, { subjectId, sessionId } = {}) {
   }
   try {
     db.exec('PRAGMA cache_size=-8192; PRAGMA trusted_schema=OFF')
-    transaction(() => {
+    // Existing archives must open during long reads without upgrading to a writer.
+    const initialized = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='owner'").get()
+    if (!initialized) transaction(() => {
       db.exec(`CREATE TABLE IF NOT EXISTS owner (slot INTEGER PRIMARY KEY CHECK(slot=1), scope TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS docs (
           seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, sha TEXT NOT NULL, bytes INTEGER NOT NULL,
@@ -32,9 +34,9 @@ export function openHistory(file, { subjectId, sessionId } = {}) {
         CREATE INDEX IF NOT EXISTS pins ON docs(seq) WHERE pinned=1;
         CREATE TABLE IF NOT EXISTS bodies (seq INTEGER PRIMARY KEY REFERENCES docs(seq), body BLOB NOT NULL)`)
       db.prepare('INSERT OR IGNORE INTO owner VALUES(1,?)').run(scope)
-      if (db.prepare('SELECT scope FROM owner WHERE slot=1').get()?.scope !== scope)
-        throw Error('history scope mismatch')
     })
+    if (db.prepare('SELECT scope FROM owner WHERE slot=1').get()?.scope !== scope)
+      throw Error('history scope mismatch')
     const put = db.prepare('INSERT INTO docs VALUES(?,?,?,?,?,?)')
     const write = db.prepare('INSERT INTO bodies VALUES(?,?)')
     const last = db.prepare('SELECT coalesce(max(seq),0) AS seq FROM docs')
