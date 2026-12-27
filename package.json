@@ -10,7 +10,9 @@
     "./native": "./src/native.mjs",
     "./disk": "./src/disk.mjs",
     "./dsh": "./src/work-context.mjs",
-    "./subject-window": "./src/subject-window.mjs"
+    "./subject-window": "./src/subject-window.mjs",
+    "./autonomous": "./src/autonomous.mjs",
+    "./agent-compact": "./src/agent-compact.mjs"
   },
   "files": [
     "src",

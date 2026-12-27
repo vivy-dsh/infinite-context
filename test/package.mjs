@@ -19,7 +19,7 @@ const [archive] = Object.values(JSON.parse(npm(process.cwd(), 'pack', '--offline
 const files = archive.files.map(item => item.path)
 assert.deepEqual(files.sort(), [
   'LICENSE', 'NOTICE.md', 'README.md', 'example.mjs', 'package.json',
-  'src/native.mjs', 'src/native-frames.mjs', 'src/disk.mjs', 'src/index.mjs', 'src/scope.mjs', 'src/subject-window.mjs', 'src/window-common.mjs',
+  'src/autonomous.mjs', 'src/agent-compact.mjs', 'src/native.mjs', 'src/native-frames.mjs', 'src/disk.mjs', 'src/index.mjs', 'src/scope.mjs', 'src/subject-window.mjs', 'src/window-common.mjs',
   'src/window.mjs', 'src/work-context.mjs', 'src/work-evidence.mjs', 'src/work-view.mjs',
 ].sort())
 console.log(archive.filename, files.length, 'files', archive.integrity)
@@ -41,6 +41,10 @@ run('--input-type=module', '-e', `
   assert.equal(typeof openNativeHistory, 'function')
   import { openHistory } from 'dsh-work-context/disk'
   assert.equal(typeof openHistory, 'function')
+  import {controller} from 'dsh-work-context/autonomous'
+  import agentCompact from 'dsh-work-context/agent-compact'
+  assert.equal(typeof controller,'function')
+  assert.equal(typeof agentCompact.apply,'function')
   import plugin from 'dsh-work-context/dsh'
   import { installSubjectWindow } from 'dsh-work-context/subject-window'
   assert.equal(typeof installSubjectWindow, 'function')
