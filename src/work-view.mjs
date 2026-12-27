@@ -1,3 +1,4 @@
+import { excerpt, foldRuns } from './pressure.mjs'
 import { createHash } from 'node:crypto'
 import { isSubjectId } from './scope.mjs'
 
@@ -214,7 +215,34 @@ export function selectSpeech(rows, cap = 8192) {
   return selected.sort((a, b) => a[0] - b[0] || a[1] - b[1])
 }
 
-export function renderWorkView(view, { limit, measure, archiveInstruction }) {
+// Encode only exact arithmetic runs, never infer whether a request is complete.
+// Keep first/last and all exceptions verbatim in chronological order.
+export function packUsers(rows) {
+  const out = []
+  for (let i = 0; i < rows.length; i++) {
+    const [seq, block, text] = rows[i]
+    const match = i && !block && /^([^0-9]*)([1-9][0-9]{0,8})([^0-9]*)$/u.exec(text)
+    if (match && i + 8 < rows.length) {
+      const [, before, number, after] = match
+      const step = rows[i + 1][0] - seq
+      let count = 1
+      while (step > 0 && i + count < rows.length - 1) {
+        const [next, n, value] = rows[i + count]
+        if (n || next !== seq + count * step || value !== before + (+number + count) + after) break
+        count++
+      }
+      if (count >= 8) {
+        out.push({ seq, step, block, before, first: +number, after, count })
+        i += count - 1
+        continue
+      }
+    }
+    out.push(rows[i])
+  }
+  return out
+}
+
+export function renderWorkView(view, { limit, measure, archiveInstruction, packed = true, previewLatest = false }) {
   if (!view.ok || !view.safe) return incomplete(view.reason ?? 'unknown-effect')
   if (!Number.isFinite(limit) || limit <= 0 || typeof measure !== 'function') return incomplete('budget')
   const core = {
@@ -240,7 +268,16 @@ export function renderWorkView(view, { limit, measure, archiveInstruction }) {
         }
       : {}),
   }
+  if (packed && view.schema === 3) {
+    const rows = packUsers(core.user)
+    if (rows.length < core.user.length) {
+      core.user = rows
+      core.userRun = '对象代表连续原话，i 从 0 到 count−1，序号 seq+step*i，原话 before 拼接 (first+i) 再拼接 after。'
+    }
+  }
   const p = view.progress
+  if (previewLatest && view.schema === 3 && p && view.speech.some(([seq,n])=>seq===p.ref.seq && n===p.ref.block))
+    core.latestUnverified = [p.ref.seq, p.ref.block, excerpt(foldRuns(p.text), 1024)]
   // Keep the original layout for replay. V2 limits previews, not the searchable archive.
   const tiers =
     view.schema === 1
@@ -284,7 +321,7 @@ export function renderWorkView(view, { limit, measure, archiveInstruction }) {
     const instructions = view.instructions.filter(({ text, ref }, i, all) =>
       i === 0 || i === all.length - 1 || archiveInstruction(text, ref.seq, ref.block) !== true)
     const archived = view.instructions.length - instructions.length
-    if (archived) return renderWorkView({ ...view, instructions, archived }, { limit, measure })
+    if (archived) return renderWorkView({ ...view, instructions, archived }, { limit, measure, packed, previewLatest })
   }
   return incomplete('protected-overflow')
 }

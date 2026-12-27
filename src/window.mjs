@@ -84,7 +84,7 @@ function verifyTransactions(session, subjectId, meter, prior, archiveInstruction
           same(node.sourceEventSeqs, [i, i + 1, ...summary.data.shadowedSeqs]),
       )
       const text = node.data.content[0].text
-      const boundary = JSON.parse(text).coveredThrough
+      const { coveredThrough: boundary, userRun } = JSON.parse(text)
       requireValid(boundary > covered && boundary < i)
       const prefix = visible.filter(
         (n) =>
@@ -100,7 +100,7 @@ function verifyTransactions(session, subjectId, meter, prior, archiveInstruction
       const version = Number(summary.data.model.at(-1))
       const view = buildWorkView(events, boundary, { subjectId, sessionId: session.id }, version)
       const measure = (t) => meter.estimateMessage({ ...node.data, content: textBlock(t) })
-      requireValid(renderWorkView(view, { limit: measure(text), measure, archiveInstruction }).text === text)
+      requireValid(renderWorkView(view, { limit: measure(text), measure, archiveInstruction, packed: !!userRun }).text === text)
       origins.set(node.seq, boundary)
       covered = boundary
     } else if (e.surfaceOp?.op === 'replace' && e.type !== 'system/message') requireValid(origins.has(i))

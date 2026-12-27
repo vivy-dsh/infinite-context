@@ -29,7 +29,8 @@ function history(pairs) {
 
 // The caller owns the original transcript and authenticates its scope. Only
 // JSON.stringify(context) goes into the budget. Keep lookup on the host side.
-export function compactTurns(turns, { subjectId, sessionId, maxBytes, archiveInstruction } = {}) {
+export function compactTurns(turns, options = {}) {
+  const { subjectId, sessionId, maxBytes, archiveInstruction, packed = false, previewLatest = false } = options
   if (!isSubjectId(subjectId) || typeof sessionId !== 'string' || !sessionId.trim())
     throw new TypeError('Expected subject_<uuid> and a non-empty sessionId')
   if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw new RangeError('Invalid maxBytes')
@@ -40,11 +41,17 @@ export function compactTurns(turns, { subjectId, sessionId, maxBytes, archiveIns
   if (originalBytes <= maxBytes)
     return { ok: true, changed: false, originalBytes, bytes: originalBytes, context: full }
   const recent = [pairs.pop()]
-  const overhead = size({ checkpoint: null, recent }) - size(null)
+  let overhead = size({ checkpoint: null, recent }) - size(null)
+  if (previewLatest && overhead >= maxBytes) {
+    pairs.push(recent.pop())
+    overhead = size({ checkpoint: null, recent }) - size(null)
+  }
   if (!pairs.length || overhead >= maxBytes) return { ok: false, reason: 'protected-overflow' }
   const events = history(pairs)
   const view = buildWorkView(events, events.length - 1, { subjectId, sessionId })
-  const rendered = renderWorkView(view, { limit: maxBytes - overhead, measure: Buffer.byteLength, archiveInstruction })
+  const rendered = renderWorkView(view, {
+    limit: maxBytes - overhead, measure: Buffer.byteLength, archiveInstruction, packed, previewLatest: !recent.length,
+  })
   if (!rendered.ok) return { ok: false, reason: rendered.reason }
   const context = { checkpoint: JSON.parse(rendered.text), recent }
   const session = { id: sessionId, snapshotEvents: () => events, eventAt: n => events[n] }
