@@ -97,3 +97,59 @@ test('native failure continues to pressure fallback and scoped tools reject dele
   agent.session.header.origin = 'subagent'
   await assert.rejects(tool.execute({}, { agent }))
 })
+
+test('dedicated turn is optional, restricted, and runs only once per history generation', async () => {
+  const hooks = {},
+    prompts = []
+  let guard,
+    used = 89,
+    reason = 'completed'
+  const s = {
+    id: 'main',
+    surface: { nodes: [1, 2], replaceGeneration: 0 },
+    seq: 4,
+    requestHeader: () => ({ config: { maxTokens: 1 } }),
+    eventAt: (n) =>
+      n === 3
+        ? { type: 'turn/end', data: { reason: { kind: reason } } }
+        : { type: 'user/message', data: { source: { kind: 'user' } } },
+  }
+  const agent = { session: s, inbox: { hasPending: false }, followup: (m) => prompts.push(m) }
+  apply(
+    {
+      on: (k, v) => (hooks[k] = v),
+      systemPrompt: { context() {} },
+      tools: { guard: (g) => (guard = g), register() {} },
+      tokenMeter: { measure: () => ({ totalTokens: used }) },
+      llm: { resolveModelInfo: async () => ({ context: { contextWindow: 125 } }) },
+    },
+    { dedicated: true, headroomTokens: 1 },
+  )
+  await hooks['agent/pre-step']({ agent, signal: new AbortController().signal }, () => {})
+  const idle = () => hooks['agent/status']({ agent, status: 'idle' })
+  idle()
+  used = 100
+  idle()
+  used = 90
+  agent.inbox.hasPending = true
+  idle()
+  agent.inbox.hasPending = false
+  reason = 'aborted'
+  idle()
+  reason = 'completed'
+  assert.equal(prompts.length, 0)
+  idle()
+  assert.equal(prompts[0].source.kind, 'memory-consolidation')
+  assert.match(prompts[0].content[0].text, /什么都不做/)
+  assert.doesNotMatch(prompts[0].content[0].text, /承诺/)
+  assert.ok(guard({ agent, name: 'shell' }))
+  assert.equal(guard({ agent, name: 'compact' }), undefined)
+  assert.equal(guard({ agent: { session: {} }, name: 'shell' }), undefined)
+  idle()
+  idle()
+  assert.equal(prompts.length, 1)
+  assert.equal(guard({ agent, name: 'shell' }), undefined)
+  s.surface.replaceGeneration++
+  idle()
+  assert.equal(prompts.length, 2)
+})
